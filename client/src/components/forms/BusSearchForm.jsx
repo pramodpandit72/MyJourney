@@ -59,7 +59,7 @@ export const BusSearchForm = ({ initialValues = {}, className = '' }) => {
   const navigate = useNavigate();
   const [stops, setStops] = useState([]);
 
-  const getTodayString = () => new Date().toISOString().split('T')[0];
+  const getTodayString = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
   const [fromText, setFromText] = useState(initialValues.originQuery || '');
   const [toText, setToText] = useState(initialValues.destinationQuery || '');
@@ -261,23 +261,28 @@ export const BusSearchForm = ({ initialValues = {}, className = '' }) => {
         </div>
       </div>
 
-      {/* Popular Corridors Shortcuts */}
-      <div className="mt-3.5 pt-3 border-t border-[#DCE7DF]/60 dark:border-[#294A38]/60 flex flex-wrap items-center gap-2 text-xs">
-        <span className="font-semibold text-[#475569] dark:text-[#A7C4B0]">Frequent Corridors:</span>
-        {POPULAR_CORRIDORS.map((c) => (
-          <button
-            key={c.label}
-            type="button"
-            onClick={() => {
-              setFromText(c.origin);
-              setToText(c.dest);
-              setError('');
-            }}
-            className="px-2.5 py-1 rounded-md bg-[#F0FDF4] dark:bg-[#10231B] hover:bg-[#DCFCE7] dark:hover:bg-[#1C382C] text-[#166534] dark:text-[#4ADE80] border border-[#DCE7DF] dark:border-[#294A38] font-medium transition-colors cursor-pointer"
-          >
-            {c.label}
-          </button>
-        ))}
+        {/* Popular Corridors Shortcuts */}
+      <div className="mt-3.5 pt-3 border-t border-[#DCE7DF]/60 dark:border-[#294A38]/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-[#475569] dark:text-[#A7C4B0]">Frequent Corridors:</span>
+          {POPULAR_CORRIDORS.map((c) => (
+            <button
+              key={c.label}
+              type="button"
+              onClick={() => {
+                setFromText(c.origin);
+                setToText(c.dest);
+                setError('');
+              }}
+              className="px-2.5 py-1 rounded-md bg-[#F0FDF4] dark:bg-[#10231B] hover:bg-[#DCFCE7] dark:hover:bg-[#1C382C] text-[#166534] dark:text-[#4ADE80] border border-[#DCE7DF] dark:border-[#294A38] font-medium transition-colors cursor-pointer"
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+        <span className="text-[11px] font-medium text-[#0F766E] dark:text-[#5EEAD4]">
+          Daily services run year-round & repeat every year — book any date.
+        </span>
       </div>
     </form>
   );

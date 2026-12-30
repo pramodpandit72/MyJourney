@@ -3,7 +3,14 @@ import Stop from '../models/Stop.js';
 import Trip from '../models/Trip.js';
 import Route from '../models/Route.js';
 import SeatInventory from '../models/SeatInventory.js';
-import { getDayRangeInAsiaKolkata, calculateDuration } from '../utils/dateUtils.js';
+import BusService from '../models/BusService.js';
+import {
+  getDayRangeInAsiaKolkata,
+  calculateDuration,
+  isValidDateString,
+  getTodayIST
+} from '../utils/dateUtils.js';
+import { ensureTripsForDate } from '../services/recurringService.js';
 import { validateRouteStops, calculateBookingFare } from '../services/fareService.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 import { SEAT_STATUS } from '../config/constants.js';
@@ -131,15 +138,21 @@ export const searchTrips = async (req, res, next) => {
       }
     }
 
-    // Build base trip query
+    // Build base trip query & materialize recurring year-round services on demand
     const tripQuery = {
       status: 'SCHEDULED'
     };
 
     if (travelDate) {
+      if (!isValidDateString(travelDate)) {
+        return sendError(res, 'Invalid travelDate format. Expected valid YYYY-MM-DD.', 400, 'INVALID_DATE');
+      }
+      await ensureTripsForDate(travelDate);
       const { startOfDay, endOfDay } = getDayRangeInAsiaKolkata(travelDate);
       tripQuery.departureAt = { $gte: startOfDay, $lte: endOfDay };
     } else {
+      // Ensure today's recurring year-round services exist so default views stay populated
+      await ensureTripsForDate(getTodayIST());
       // Default to upcoming trips from today onwards
       tripQuery.departureAt = { $gte: new Date(Date.now() - 24 * 3600 * 1000) };
     }
@@ -148,7 +161,10 @@ export const searchTrips = async (req, res, next) => {
       tripQuery.operatorId = operatorId;
     }
 
-    // Find candidate trips populated with Route, Bus, and Operator
+    const ALLOWED_SORT_FIELDS = new Set(['departureAt', 'arrivalAt', 'baseFare', 'createdAt']);
+    const safeSortBy = ALLOWED_SORT_FIELDS.has(sortBy) ? sortBy : 'departureAt';
+
+    // Find candidate trips populated with Route, Bus, Operator, and recurring Service metadata
     const trips = await Trip.find(tripQuery)
       .populate({
         path: 'routeId',
@@ -156,7 +172,8 @@ export const searchTrips = async (req, res, next) => {
       })
       .populate('busId')
       .populate('operatorId')
-      .sort({ [sortBy]: order === 'desc' ? -1 : 1 });
+      .populate('serviceId', 'serviceCode repeatsYearly daysOfWeek validMonths status')
+      .sort({ [safeSortBy]: order === 'desc' ? -1 : 1 });
 
     // Batch query booked seats count across all candidate trips in one query
     const tripIds = trips.map((t) => t._id);
@@ -282,7 +299,14 @@ export const searchTrips = async (req, res, next) => {
         baseFare: trip.baseFare,
         boardingStop,
         droppingStop,
-        status: trip.status
+        status: trip.status,
+        serviceCode: trip.serviceId?.serviceCode || null,
+        isYearRoundService: Boolean(
+          trip.serviceId &&
+          trip.serviceId.repeatsYearly !== false &&
+          (!trip.serviceId.validMonths || trip.serviceId.validMonths.length === 12)
+        ),
+        repeatsYearly: Boolean(trip.serviceId?.repeatsYearly)
       });
     }
 
@@ -385,6 +409,20 @@ export const getTripSeats = async (req, res, next) => {
       totalSeats: bus.totalSeats,
       seats: mappedSeats
     });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getRecurringServices = async (req, res, next) => {
+  try {
+    const services = await BusService.find({ status: 'ACTIVE' })
+      .populate('routeId', 'routeName routeCode totalDistance estimatedDuration')
+      .populate('busId', 'registrationNumber busType totalSeats amenities')
+      .populate('operatorId', 'name operatorCode')
+      .sort({ departureTimeIST: 1 });
+
+    return sendSuccess(res, { services, count: services.length });
   } catch (err) {
     next(err);
   }

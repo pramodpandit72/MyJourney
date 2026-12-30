@@ -4,6 +4,7 @@ import Bus from '../models/Bus.js';
 import Stop from '../models/Stop.js';
 import Route from '../models/Route.js';
 import Trip from '../models/Trip.js';
+import BusService from '../models/BusService.js';
 import SeatInventory from '../models/SeatInventory.js';
 import CancellationPolicy from '../models/CancellationPolicy.js';
 import AuditLog from '../models/AuditLog.js';
@@ -940,6 +941,189 @@ export const updatePrivacySettings = async (req, res, next) => {
 
     const populated = await PrivacySettings.findById(settings._id).populate('updatedBy', 'name email');
     return sendSuccess(res, { settings: populated }, 'Privacy settings successfully updated by Super Admin');
+  } catch (err) {
+    next(err);
+  }
+};
+
+// Recurring Year-Round Bus Services Management
+export const getBusServices = async (req, res, next) => {
+  try {
+    const services = await BusService.find()
+      .populate({
+        path: 'routeId',
+        populate: { path: 'stops.stopId' }
+      })
+      .populate('busId')
+      .populate('operatorId')
+      .sort({ serviceCode: 1 });
+
+    const enriched = services.map((svc) => {
+      const obj = svc.toObject();
+      const routeStates = getRouteStates(svc.routeId);
+      const primaryState = svc.state || routeStates[0] || 'Interstate';
+      obj.state = primaryState;
+      obj.routeStates = routeStates;
+      obj.canEdit = canAdminManageState(req.user, routeStates.length > 0 ? routeStates : [primaryState]);
+      return obj;
+    });
+
+    return sendSuccess(res, { services: enriched, count: enriched.length });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const createBusService = async (req, res, next) => {
+  try {
+    const {
+      serviceCode,
+      routeId,
+      busId,
+      operatorId,
+      departureTimeIST,
+      durationMinutes,
+      baseFare,
+      state,
+      daysOfWeek,
+      validMonths,
+      repeatsYearly,
+      status
+    } = req.body;
+
+    const route = await Route.findById(routeId).populate('stops.stopId');
+    if (!route) return sendError(res, 'Route not found', 404, 'ROUTE_NOT_FOUND');
+
+    const bus = await Bus.findById(busId);
+    if (!bus) return sendError(res, 'Bus not found', 404, 'BUS_NOT_FOUND');
+
+    const routeStates = getRouteStates(route);
+    const assignedState = req.user?.assignedState || 'ALL';
+    if (!canAdminManageState(req.user, routeStates)) {
+      return sendError(
+        res,
+        `Permission Denied: As a ${assignedState} State Administrator, you can only manage services serving ${assignedState}.`,
+        403,
+        'STATE_PERMISSION_DENIED'
+      );
+    }
+
+    const serviceState = state || routeStates[0] || assignedState;
+    const service = await BusService.create({
+      serviceCode,
+      routeId,
+      busId,
+      operatorId,
+      departureTimeIST,
+      durationMinutes,
+      baseFare,
+      state: serviceState,
+      daysOfWeek,
+      validMonths,
+      repeatsYearly: repeatsYearly !== undefined ? repeatsYearly : true,
+      status: status || 'ACTIVE'
+    });
+
+    await logAuditEvent({
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action: 'BUS_SERVICE_CREATED',
+      entityType: 'BusService',
+      entityId: service._id,
+      summary: `[${serviceState}] Created recurring year-round bus service ${service.serviceCode} on ${route.routeCode} departing ${departureTimeIST} IST (repeatsYearly: ${service.repeatsYearly}).`
+    });
+
+    const populated = await BusService.findById(service._id)
+      .populate('routeId')
+      .populate('busId')
+      .populate('operatorId');
+
+    return sendSuccess(
+      res,
+      { service: populated },
+      `Recurring service ${service.serviceCode} created. It will automatically be available every scheduled day and repeat every year.`,
+      201
+    );
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const updateBusService = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const existing = await BusService.findById(id).populate({
+      path: 'routeId',
+      populate: { path: 'stops.stopId' }
+    });
+    if (!existing) return sendError(res, 'Recurring bus service not found', 404, 'SERVICE_NOT_FOUND');
+
+    const routeStates = getRouteStates(existing.routeId);
+    const assignedState = req.user?.assignedState || 'ALL';
+    if (!canAdminManageState(req.user, routeStates.length > 0 ? routeStates : [existing.state])) {
+      return sendError(
+        res,
+        `Permission Denied: As a ${assignedState} State Administrator, you cannot modify services outside ${assignedState}.`,
+        403,
+        'STATE_PERMISSION_DENIED'
+      );
+    }
+
+    const updated = await BusService.findByIdAndUpdate(id, req.body, {
+      new: true,
+      runValidators: true
+    })
+      .populate('routeId')
+      .populate('busId')
+      .populate('operatorId');
+
+    await logAuditEvent({
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action: 'BUS_SERVICE_UPDATED',
+      entityType: 'BusService',
+      entityId: updated._id,
+      summary: `Updated recurring bus service ${updated.serviceCode} (status: ${updated.status}, time: ${updated.departureTimeIST} IST, repeatsYearly: ${updated.repeatsYearly}).`
+    });
+
+    return sendSuccess(res, { service: updated }, 'Recurring bus service updated');
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const deleteBusService = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const existing = await BusService.findById(id).populate({
+      path: 'routeId',
+      populate: { path: 'stops.stopId' }
+    });
+    if (!existing) return sendError(res, 'Recurring bus service not found', 404, 'SERVICE_NOT_FOUND');
+
+    const routeStates = getRouteStates(existing.routeId);
+    const assignedState = req.user?.assignedState || 'ALL';
+    if (!canAdminManageState(req.user, routeStates.length > 0 ? routeStates : [existing.state])) {
+      return sendError(
+        res,
+        `Permission Denied: As a ${assignedState} State Administrator, you cannot delete services outside ${assignedState}.`,
+        403,
+        'STATE_PERMISSION_DENIED'
+      );
+    }
+
+    await BusService.findByIdAndDelete(id);
+
+    await logAuditEvent({
+      actorId: req.user._id,
+      actorRole: req.user.role,
+      action: 'BUS_SERVICE_DELETED',
+      entityType: 'BusService',
+      entityId: existing._id,
+      summary: `Deleted recurring bus service ${existing.serviceCode}. Existing booked trips remain preserved.`
+    });
+
+    return sendSuccess(res, { deletedId: id }, 'Recurring bus service deleted. Existing trips remain preserved.');
   } catch (err) {
     next(err);
   }

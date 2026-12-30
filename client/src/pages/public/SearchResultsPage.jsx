@@ -545,7 +545,7 @@ export const SearchResultsPage = () => {
                         key={item.label}
                         type="button"
                         onClick={() => {
-                          const today = new Date().toISOString().split('T')[0];
+                          const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
                           navigate(`/search?originQuery=${encodeURIComponent(item.origin)}&destinationQuery=${encodeURIComponent(item.dest)}&travelDate=${travelDate || today}&passengers=1`);
                         }}
                         className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#F0FDF4] dark:bg-[#10231B] hover:bg-[#DCFCE7] dark:hover:bg-[#1C382C] text-[#166534] dark:text-[#4ADE80] border border-[#DCE7DF] dark:border-[#294A38] transition-colors cursor-pointer"
@@ -582,6 +582,9 @@ export const SearchResultsPage = () => {
                               {trip.operator?.name}
                             </h3>
                             <StatusBadge variant="aqua">{trip.operator?.operatorCode}</StatusBadge>
+                            {trip.isYearRoundService && (
+                              <StatusBadge variant="success">Daily • Year-Round</StatusBadge>
+                            )}
                           </div>
                           <p className="text-xs text-[#475569] dark:text-[#A7C4B0] mt-0.5">
                             {trip.bus?.busType} • Reg: <span className="font-mono">{trip.bus?.registrationNumber}</span>

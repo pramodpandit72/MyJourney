@@ -10,6 +10,8 @@ import {
   routeSchema,
   tripSchema,
   updateTripSchema,
+  busServiceSchema,
+  updateBusServiceSchema,
   createStateAdminSchema,
   cancellationPolicySchema
 } from '../validators/adminValidator.js';
@@ -47,6 +49,12 @@ router.get('/trips', adminController.getTrips);
 router.post('/trips', validateRequest(tripSchema), adminController.createTrip);
 router.put('/trips/:id', validateRequest(updateTripSchema), adminController.updateTrip);
 router.put('/trips/:id/cancel', adminController.cancelTrip);
+
+// Recurring Year-Round Bus Services (repeat every year)
+router.get('/services', adminController.getBusServices);
+router.post('/services', validateRequest(busServiceSchema), adminController.createBusService);
+router.put('/services/:id', validateRequest(updateBusServiceSchema), adminController.updateBusService);
+router.delete('/services/:id', adminController.deleteBusService);
 
 // Bookings
 router.get('/bookings', adminController.getAllBookings);

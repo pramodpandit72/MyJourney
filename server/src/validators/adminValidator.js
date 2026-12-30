@@ -81,3 +81,32 @@ export const cancellationPolicySchema = z.object({
   active: z.boolean().optional().default(true)
 });
 
+export const busServiceSchema = z.object({
+  serviceCode: z.string().trim().min(2, 'Service code is required').toUpperCase(),
+  routeId: z.string().min(1, 'Route is required'),
+  busId: z.string().min(1, 'Bus is required'),
+  operatorId: z.string().min(1, 'Operator is required'),
+  departureTimeIST: z
+    .string()
+    .trim()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Departure time must be in HH:mm 24-hour IST format'),
+  durationMinutes: z.coerce.number().int().min(15).max(4320),
+  baseFare: z.coerce.number().min(1, 'Base fare must be positive'),
+  state: z.string().trim().optional(),
+  currency: z.string().optional().default('INR'),
+  daysOfWeek: z
+    .array(z.coerce.number().int().min(0).max(6))
+    .min(1, 'Select at least one day of the week')
+    .optional()
+    .default([0, 1, 2, 3, 4, 5, 6]),
+  validMonths: z
+    .array(z.coerce.number().int().min(1).max(12))
+    .min(1, 'Select at least one month')
+    .optional()
+    .default([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
+  repeatsYearly: z.boolean().optional().default(true),
+  status: z.enum(['ACTIVE', 'PAUSED']).optional().default('ACTIVE')
+});
+
+export const updateBusServiceSchema = busServiceSchema.partial();
+

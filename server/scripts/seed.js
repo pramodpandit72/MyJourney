@@ -13,11 +13,14 @@ import Bus from '../src/models/Bus.js';
 import Stop from '../src/models/Stop.js';
 import Route from '../src/models/Route.js';
 import Trip from '../src/models/Trip.js';
+import BusService from '../src/models/BusService.js';
 import SeatInventory from '../src/models/SeatInventory.js';
 import Booking from '../src/models/Booking.js';
 import MyJourney from '../src/models/MyJourney.js';
 import CancellationPolicy from '../src/models/CancellationPolicy.js';
-import { USER_ROLES, BOOKING_STATUS, SEAT_STATUS, PAYMENT_STATUS } from '../src/config/constants.js';
+import { USER_ROLES, BOOKING_STATUS, SEAT_STATUS, PAYMENT_STATUS, VERIFICATION_STATUS } from '../src/config/constants.js';
+import { materializeTripForServiceDate } from '../src/services/recurringService.js';
+import { getTodayIST, addDaysToDateString } from '../src/utils/dateUtils.js';
 
 const SEED_PASSWORD = process.env.DEMO_SEED_PASSWORD || 'Password@123';
 
@@ -508,68 +511,65 @@ export const runSeed = async (mongoUri = process.env.MONGODB_URI) => {
       }
     ];
 
-    const tripDocs = [];
-    for (let dayOffset = 0; dayOffset <= 30; dayOffset++) {
-      const targetDate = new Date(Date.now() + dayOffset * 86400000);
-      const istDateStr = targetDate.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    // Seed recurring year-round BusService templates (run every day, all 12 months, repeat every year)
+    const serviceDocs = [];
+    for (const s of recurringServices) {
+      const route = routeMap.get(s.routeCode);
+      if (!route) continue;
+      const bus = busDocs[s.busIndex] || busDocs[0];
+      const operator = operatorDocs[s.operatorIndex] || operatorDocs[0];
 
-      for (const s of recurringServices) {
-        const route = routeMap.get(s.routeCode);
-        if (!route) continue;
-        const bus = busDocs[s.busIndex] || busDocs[0];
-        const operator = operatorDocs[s.operatorIndex] || operatorDocs[0];
+      const hh = String(s.departureHour).padStart(2, '0');
+      const mm = String(s.departureMin).padStart(2, '0');
+      const departureTimeIST = `${hh}:${mm}`;
+      const serviceCode = `${s.routeCode}-${hh}${mm}`;
 
-        const hh = String(s.departureHour).padStart(2, '0');
-        const mm = String(s.departureMin).padStart(2, '0');
-        const departureAt = new Date(`${istDateStr}T${hh}:${mm}:00+05:30`);
-        const arrivalAt = new Date(departureAt.getTime() + s.durationMinutes * 60 * 1000);
+      let tripState = 'Interstate';
+      if (s.routeCode.includes('ASR') || s.routeCode.includes('LDH')) tripState = 'Punjab';
+      else if (s.routeCode === 'DEL-JAI-EXP') tripState = 'Delhi';
+      else if (s.routeCode === 'CHD-DEL-EXP') tripState = 'Punjab';
+      else if (s.routeCode === 'DEL-AGR-EXP') tripState = 'Uttar Pradesh';
 
-        let trip = await Trip.findOne({
-          routeId: route._id,
-          busId: bus._id,
-          departureAt
-        });
-
-        let tripState = 'Interstate';
-        if (s.routeCode.includes('ASR') || s.routeCode.includes('LDH')) tripState = 'Punjab';
-        else if (s.routeCode === 'DEL-JAI-EXP') tripState = 'Delhi';
-        else if (s.routeCode === 'CHD-DEL-EXP') tripState = 'Punjab';
-        else if (s.routeCode === 'DEL-AGR-EXP') tripState = 'Uttar Pradesh';
-
-        if (!trip) {
-          trip = await Trip.create({
+      const svc = await BusService.findOneAndUpdate(
+        { serviceCode },
+        {
+          $set: {
             routeId: route._id,
             busId: bus._id,
             operatorId: operator._id,
-            departureAt,
-            arrivalAt,
+            departureTimeIST,
+            durationMinutes: s.durationMinutes,
             baseFare: s.baseFare,
             state: tripState,
-            status: 'SCHEDULED'
-          });
-
-          // Initialize SeatInventory for this trip
-          const busSeats = bus.seatLayout?.seats || [];
-          const seatDocs = busSeats.map(st => ({
-            tripId: trip._id,
-            seatNumber: st.seatNumber,
-            status: SEAT_STATUS.AVAILABLE
-          }));
-          if (seatDocs.length > 0) {
-            await SeatInventory.insertMany(seatDocs);
+            daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+            validMonths: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+            repeatsYearly: true,
+            status: 'ACTIVE'
           }
-        } else if (!trip.state) {
-          trip.state = tripState;
-          await trip.save();
-        }
+        },
+        { upsert: true, new: true }
+      );
+      serviceDocs.push({ svc, bus });
+    }
+    console.log(`[Seed] ${serviceDocs.length} Year-Round Recurring BusServices seeded (repeats every year).`);
+
+    // Pre-materialize the next 30 days of Trips; any other date in any year auto-materializes on search!
+    const tripDocs = [];
+    const todayIST = getTodayIST();
+    for (let dayOffset = 0; dayOffset <= 30; dayOffset++) {
+      const istDateStr = addDaysToDateString(todayIST, dayOffset);
+      for (const { svc, bus } of serviceDocs) {
+        const svcWithBus = svc.toObject();
+        svcWithBus.busId = bus;
+        const { trip } = await materializeTripForServiceDate(svcWithBus, istDateStr);
         tripDocs.push(trip);
       }
     }
-    console.log(`[Seed] ${tripDocs.length} Future Trips verified/seeded across 30 days.`);
+    console.log(`[Seed] ${tripDocs.length} Upcoming Trips pre-materialized across 30 days (all other dates auto-generate on demand).`);
 
     // 8. Demo Booking (Seed one confirmed booking on Trip 0 for Vikram Sharma)
     const demoTrip = tripDocs[0];
-    const customerUser = userDocs[3]; // Vikram Sharma
+    const customerUser = userDocs.find((u) => u.role === USER_ROLES.CUSTOMER) || userDocs[userDocs.length - 1];
     const existingDemoBooking = await Booking.findOne({
       $or: [{ pnr: 'YS7A9K2M' }, { userId: customerUser._id, tripId: demoTrip._id }]
     });

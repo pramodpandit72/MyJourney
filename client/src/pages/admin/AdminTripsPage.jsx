@@ -33,7 +33,11 @@ import {
   Clock,
   MapPin,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  Repeat,
+  Trash2,
+  PauseCircle,
+  PlayCircle
 } from 'lucide-react';
 
 const formatInputDateTime = (d) => {
@@ -52,11 +56,25 @@ export const AdminTripsPage = () => {
   const isVerified = isSuperAdmin || user?.verificationStatus === 'VERIFIED';
 
   const [trips, setTrips] = useState([]);
+  const [services, setServices] = useState([]);
   const [routes, setRoutes] = useState([]);
   const [buses, setBuses] = useState([]);
   const [operators, setOperators] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  // Recurring Year-Round Service Modal State
+  const [serviceModalOpen, setServiceModalOpen] = useState(false);
+  const [serviceCode, setServiceCode] = useState('');
+  const [svcRouteId, setSvcRouteId] = useState('');
+  const [svcBusId, setSvcBusId] = useState('');
+  const [svcOperatorId, setSvcOperatorId] = useState('');
+  const [svcDepartureTimeIST, setSvcDepartureTimeIST] = useState('06:30');
+  const [svcDurationMinutes, setSvcDurationMinutes] = useState(180);
+  const [svcBaseFare, setSvcBaseFare] = useState(500);
+  const [svcRepeatsYearly, setSvcRepeatsYearly] = useState(true);
+  const [svcSubmitting, setSvcSubmitting] = useState(false);
+  const [svcFormError, setSvcFormError] = useState('');
 
   // State filtering
   const [selectedStateFilter, setSelectedStateFilter] = useState('ALL');
@@ -91,14 +109,16 @@ export const AdminTripsPage = () => {
     setLoading(true);
     setError('');
     try {
-      const [tRes, rRes, bRes, oRes] = await Promise.all([
+      const [tRes, sRes, rRes, bRes, oRes] = await Promise.all([
         api.get('/admin/trips'),
+        api.get('/admin/services'),
         api.get('/admin/routes'),
         api.get('/admin/buses'),
         api.get('/admin/operators')
       ]);
 
       setTrips(tRes?.data?.trips || []);
+      setServices(sRes?.data?.services || []);
       const rList = rRes?.data?.routes || [];
       const bList = bRes?.data?.buses || [];
       const oList = oRes?.data?.operators || [];
@@ -110,6 +130,9 @@ export const AdminTripsPage = () => {
       if (rList.length > 0 && !routeId) setRouteId(rList[0]._id);
       if (bList.length > 0 && !busId) setBusId(bList[0]._id);
       if (oList.length > 0 && !operatorId) setOperatorId(oList[0]._id);
+      if (rList.length > 0 && !svcRouteId) setSvcRouteId(rList[0]._id);
+      if (bList.length > 0 && !svcBusId) setSvcBusId(bList[0]._id);
+      if (oList.length > 0 && !svcOperatorId) setSvcOperatorId(oList[0]._id);
     } catch (err) {
       setError(err.message || 'Failed to load trip schedules.');
     } finally {
@@ -146,6 +169,69 @@ export const AdminTripsPage = () => {
     }
 
     setModalOpen(true);
+  };
+
+  const openCreateServiceModal = () => {
+    if (!isVerified) {
+      toast.error('Account pending Super Admin approval. Recurring service creation is locked.');
+      return;
+    }
+    setSvcFormError('');
+    setServiceCode('');
+    setSvcDepartureTimeIST('06:30');
+    setSvcDurationMinutes(180);
+    setSvcBaseFare(500);
+    setSvcRepeatsYearly(true);
+    setServiceModalOpen(true);
+  };
+
+  const handleCreateService = async (e) => {
+    e.preventDefault();
+    setSvcSubmitting(true);
+    setSvcFormError('');
+    try {
+      await api.post('/admin/services', {
+        serviceCode: serviceCode.trim().toUpperCase(),
+        routeId: svcRouteId,
+        busId: svcBusId,
+        operatorId: svcOperatorId,
+        departureTimeIST: svcDepartureTimeIST,
+        durationMinutes: Number(svcDurationMinutes),
+        baseFare: Number(svcBaseFare),
+        daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+        validMonths: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+        repeatsYearly: svcRepeatsYearly,
+        status: 'ACTIVE'
+      });
+      setServiceModalOpen(false);
+      toast.success('Year-round recurring service created. Available every day and repeats every year.');
+      await fetchAllData();
+    } catch (err) {
+      setSvcFormError(err.message || 'Failed to create recurring bus service.');
+    } finally {
+      setSvcSubmitting(false);
+    }
+  };
+
+  const handleToggleServiceStatus = async (svc) => {
+    const nextStatus = svc.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE';
+    try {
+      await api.put(`/admin/services/${svc._id}`, { status: nextStatus });
+      toast.success(`Service ${svc.serviceCode} is now ${nextStatus}.`);
+      await fetchAllData();
+    } catch (err) {
+      toast.error(err.message || 'Failed to update service status.');
+    }
+  };
+
+  const handleDeleteService = async (svc) => {
+    try {
+      await api.delete(`/admin/services/${svc._id}`);
+      toast.success(`Recurring service ${svc.serviceCode} deleted.`);
+      await fetchAllData();
+    } catch (err) {
+      toast.error(err.message || 'Failed to delete recurring service.');
+    }
   };
 
   const handleCreateSubmit = async (e) => {
@@ -320,19 +406,149 @@ export const AdminTripsPage = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
+          <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto shrink-0">
+            <Button
+              variant="outline"
+              onClick={openCreateServiceModal}
+              disabled={!isVerified}
+              title={!isVerified ? 'Disabled: Account pending Super Admin verification' : ''}
+            >
+              <Repeat className="w-4 h-4" />
+              <span>Add Year-Round Service</span>
+            </Button>
             <Button
               variant="primary"
-              icon={Plus}
               onClick={openCreateModal}
               disabled={!isVerified}
               title={!isVerified ? 'Disabled: Account pending Super Admin verification' : ''}
             >
-              Schedule New Trip
+              <Plus className="w-4 h-4" />
+              <span>Schedule New Trip</span>
             </Button>
           </div>
         </CardContent>
       </Card>
+
+      {/* Year-Round Recurring Bus Services Section */}
+      {!loading && !error && (
+        <div className="space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-bold text-[#14532D] dark:text-[#F0FDF4] flex items-center gap-2">
+                <Repeat className="w-4 h-4 text-[#0F766E] dark:text-[#5EEAD4]" />
+                <span>Year-Round Repeating Services ({services.length})</span>
+              </h2>
+              <p className="text-xs text-[#475569] dark:text-[#A7C4B0]">
+                Templates automatically generate bookable trips for any date of the year and repeat every year.
+              </p>
+            </div>
+          </div>
+
+          {services.length === 0 ? (
+            <Card>
+              <CardContent className="p-4 text-xs text-[#475569] dark:text-[#A7C4B0] flex items-center justify-between gap-3">
+                <span>No year-round repeating services configured yet.</span>
+                <Button variant="outline" size="sm" onClick={openCreateServiceModal} disabled={!isVerified}>
+                  Add Year-Round Service
+                </Button>
+              </CardContent>
+            </Card>
+          ) : (
+            <TableContainer>
+              <Table>
+                <Thead>
+                  <Tr>
+                    <Th>Service Code</Th>
+                    <Th>Route Corridor</Th>
+                    <Th>Departure (IST)</Th>
+                    <Th>Duration</Th>
+                    <Th>Base Fare</Th>
+                    <Th>Recurrence</Th>
+                    <Th>Status</Th>
+                    <Th className="text-right">Actions</Th>
+                  </Tr>
+                </Thead>
+                <Tbody>
+                  {services.map((svc) => {
+                    const canManage = (svc.canEdit || isSuperAdmin) && isVerified;
+                    const hrs = Math.floor((svc.durationMinutes || 0) / 60);
+                    const mins = (svc.durationMinutes || 0) % 60;
+                    return (
+                      <Tr key={svc._id}>
+                        <Td className="font-mono font-bold text-[#14532D] dark:text-[#4ADE80]">
+                          {svc.serviceCode}
+                        </Td>
+                        <Td>
+                          <p className="font-semibold text-[#172B24] dark:text-[#F0FDF4]">
+                            {svc.routeId?.routeName || 'N/A'}
+                          </p>
+                          <p className="text-[11px] text-[#64748B] dark:text-[#A7C4B0]">
+                            {svc.operatorId?.name} • {svc.busId?.registrationNumber}
+                          </p>
+                        </Td>
+                        <Td className="font-mono font-semibold text-[#172B24] dark:text-[#F0FDF4]">
+                          {svc.departureTimeIST}
+                        </Td>
+                        <Td className="text-[#475569] dark:text-[#D1E7D8]">
+                          {hrs}h {mins}m
+                        </Td>
+                        <Td className="font-mono font-bold text-[#15803D] dark:text-[#4ADE80]">
+                          ₹{svc.baseFare}
+                        </Td>
+                        <Td>
+                          <StatusBadge variant="aqua">
+                            {svc.repeatsYearly !== false ? 'Daily • Repeats Yearly' : 'Daily • This Year'}
+                          </StatusBadge>
+                        </Td>
+                        <Td>
+                          <StatusBadge variant={svc.status === 'ACTIVE' ? 'success' : 'warning'}>
+                            {svc.status}
+                          </StatusBadge>
+                        </Td>
+                        <Td className="text-right">
+                          {canManage ? (
+                            <div className="inline-flex items-center gap-1.5 justify-end">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleToggleServiceStatus(svc)}
+                              >
+                                {svc.status === 'ACTIVE' ? (
+                                  <>
+                                    <PauseCircle className="w-3.5 h-3.5" />
+                                    <span>Pause</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <PlayCircle className="w-3.5 h-3.5" />
+                                    <span>Resume</span>
+                                  </>
+                                )}
+                              </Button>
+                              <Button
+                                variant="danger"
+                                size="sm"
+                                onClick={() => handleDeleteService(svc)}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Delete</span>
+                              </Button>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-[#64748B] dark:text-[#A7C4B0]">
+                              {svc.state || 'Locked'}
+                            </span>
+                          )}
+                        </Td>
+                      </Tr>
+                    );
+                  })}
+                </Tbody>
+              </Table>
+            </TableContainer>
+          )}
+        </div>
+      )}
 
       {/* Header & Filter Controls */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
@@ -677,6 +893,121 @@ export const AdminTripsPage = () => {
             </Button>
             <Button type="submit" variant="primary" loading={submitting}>
               Publish Timetable & Seats
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Create Year-Round Recurring Service Modal */}
+      <Modal
+        open={serviceModalOpen}
+        onClose={() => setServiceModalOpen(false)}
+        title="Add Year-Round Repeating Bus Service"
+        subtitle="Runs every day across all 12 months and repeats automatically every year."
+        maxWidth="max-w-lg"
+      >
+        <form onSubmit={handleCreateService} className="space-y-4">
+          {svcFormError && (
+            <div className="p-3 rounded-lg bg-[#FEE2E2] dark:bg-[#3B1517] border border-[#B91C1C]/30 text-[#991B1B] dark:text-[#FEE2E2] text-xs font-semibold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{svcFormError}</span>
+            </div>
+          )}
+
+          <Input
+            label="Service Code *"
+            required
+            placeholder="e.g. DEL-JAI-0900"
+            value={serviceCode}
+            onChange={(e) => setServiceCode(e.target.value.toUpperCase())}
+          />
+
+          <Select
+            label="Route Corridor *"
+            value={svcRouteId}
+            onChange={(e) => setSvcRouteId(e.target.value)}
+            required
+          >
+            {routes.map((r) => (
+              <option key={r._id} value={r._id}>
+                {r.routeName} ({r.routeCode})
+              </option>
+            ))}
+          </Select>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Select
+              label="Bus Fleet Vehicle *"
+              value={svcBusId}
+              onChange={(e) => setSvcBusId(e.target.value)}
+              required
+            >
+              {buses.map((b) => (
+                <option key={b._id} value={b._id}>
+                  {b.registrationNumber} ({b.busType})
+                </option>
+              ))}
+            </Select>
+
+            <Select
+              label="Operating Agency *"
+              value={svcOperatorId}
+              onChange={(e) => setSvcOperatorId(e.target.value)}
+              required
+            >
+              {operators.map((op) => (
+                <option key={op._id} value={op._id}>
+                  {op.name}
+                </option>
+              ))}
+            </Select>
+
+            <Input
+              label="Daily Departure Time (IST) *"
+              type="time"
+              required
+              value={svcDepartureTimeIST}
+              onChange={(e) => setSvcDepartureTimeIST(e.target.value)}
+            />
+
+            <Input
+              label="Duration (Minutes) *"
+              type="number"
+              required
+              min={15}
+              max={4320}
+              value={svcDurationMinutes}
+              onChange={(e) => setSvcDurationMinutes(e.target.value)}
+            />
+
+            <div className="sm:col-span-2">
+              <Input
+                label="Base Fare (₹ INR) *"
+                type="number"
+                required
+                min={1}
+                value={svcBaseFare}
+                onChange={(e) => setSvcBaseFare(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2.5 p-3 rounded-lg bg-[#F0FDF4] dark:bg-[#10231B] border border-[#DCE7DF] dark:border-[#294A38] text-xs font-semibold text-[#14532D] dark:text-[#D1E7D8] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={svcRepeatsYearly}
+              onChange={(e) => setSvcRepeatsYearly(e.target.checked)}
+              className="accent-[#166534] w-4 h-4"
+            />
+            <span>Repeat every year automatically (available all 365/366 days, no expiry)</span>
+          </label>
+
+          <div className="flex justify-end gap-2 pt-4 border-t border-[#DCE7DF] dark:border-[#294A38]">
+            <Button type="button" variant="outline" onClick={() => setServiceModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={svcSubmitting}>
+              Save Year-Round Service
             </Button>
           </div>
         </form>
