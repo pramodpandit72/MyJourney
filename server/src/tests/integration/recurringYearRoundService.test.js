@@ -13,6 +13,7 @@ import SeatInventory from '../../models/SeatInventory.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { USER_ROLES, VERIFICATION_STATUS, SEAT_STATUS } from '../../config/constants.js';
+import { bootstrapYearRoundServices } from '../../services/bootstrapServices.js';
 
 const signToken = (user) =>
   jwt.sign(
@@ -234,5 +235,43 @@ describe('Integration Tests: Year-Round Repeating Bus Services', () => {
       .delete(`/api/v1/admin/services/${newSvcId}`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(delRes.status).toBe(200);
+  });
+
+  it('bootstrapYearRoundServices populates Jalandhar <-> Phagwara on legacy DB without overwriting admin edits', async () => {
+    // Simulate production Atlas state: PUNBUS operator + Jalandhar/Phagwara stops exist, no JAL-PHG-EXP services yet
+    await Operator.create({
+      name: 'Punjab State Roadways (PUNBUS)',
+      operatorCode: 'PUNBUS',
+      contactEmail: 'punbus.test@example.com',
+      phone: '+91-172-2700001',
+      status: 'ACTIVE'
+    });
+    await Stop.create({ name: 'Jalandhar City Bus Stand', city: 'Jalandhar', state: 'Punjab', stopCode: 'JAL-CBS', status: 'ACTIVE' });
+    await Stop.create({ name: 'Phagwara Bus Stand', city: 'Phagwara', state: 'Punjab', stopCode: 'PHG-CBS', status: 'ACTIVE' });
+
+    await bootstrapYearRoundServices();
+
+    const searchJalPhg = await request(app).get(
+      '/api/v1/trips?originQuery=Jalandhar&destinationQuery=Phagwara&travelDate=2026-12-30&passengers=1'
+    );
+    expect(searchJalPhg.status).toBe(200);
+    expect(searchJalPhg.body.data.trips.length).toBe(5);
+    expect(searchJalPhg.body.data.trips.every((t) => t.isYearRoundService && t.availableSeatsCount > 0)).toBe(true);
+
+    const searchPhgJal = await request(app).get(
+      '/api/v1/trips?originQuery=Phagwara&destinationQuery=Jalandhar&travelDate=2027-06-15&passengers=1'
+    );
+    expect(searchPhgJal.status).toBe(200);
+    expect(searchPhgJal.body.data.trips.length).toBe(5);
+
+    // Admin pauses one service and edits fare; re-running bootstrap must preserve admin changes
+    await BusService.updateOne(
+      { serviceCode: 'JAL-PHG-EXP-0600' },
+      { $set: { status: 'PAUSED', baseFare: 120 } }
+    );
+    await bootstrapYearRoundServices();
+    const preserved = await BusService.findOne({ serviceCode: 'JAL-PHG-EXP-0600' });
+    expect(preserved.status).toBe('PAUSED');
+    expect(preserved.baseFare).toBe(120);
   });
 });
