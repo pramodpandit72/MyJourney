@@ -289,6 +289,22 @@ export const runSeed = async (mongoUri = process.env.MONGODB_URI) => {
         totalSeats: 40,
         amenities: ['AC', 'WiFi', 'Charging Point', 'Water Bottle', 'CCTV'],
         seatLayoutType: '2+2'
+      },
+      {
+        operatorId: operatorDocs[2]._id,
+        registrationNumber: 'PB-08-JP-8801',
+        busType: 'Deluxe Express (2+2)',
+        totalSeats: 44,
+        amenities: ['First Aid', 'Emergency Hammer', 'Reading Light'],
+        seatLayoutType: '2+2'
+      },
+      {
+        operatorId: operatorDocs[2]._id,
+        registrationNumber: 'PB-08-JP-8802',
+        busType: 'AC Seater (2+2)',
+        totalSeats: 40,
+        amenities: ['AC', 'Charging Point', 'Water Bottle', 'CCTV'],
+        seatLayoutType: '2+2'
       }
     ];
 
@@ -369,6 +385,26 @@ export const runSeed = async (mongoUri = process.env.MONGODB_URI) => {
         stops: [
           { stopId: stopMap.get('DEL-SKK')._id, stopOrder: 1, distanceKm: 0, timeOffsetMinutes: 0 },
           { stopId: stopMap.get('AGR-IDG')._id, stopOrder: 2, distanceKm: 210, timeOffsetMinutes: 210 }
+        ]
+      },
+      {
+        routeName: 'Jalandhar (Central) to Phagwara (Bus Stand)',
+        routeCode: 'JAL-PHG-EXP',
+        totalDistance: 22,
+        estimatedDuration: '0h 35m',
+        stops: [
+          { stopId: stopMap.get('JAL-CBS')._id, stopOrder: 1, distanceKm: 0, timeOffsetMinutes: 0 },
+          { stopId: stopMap.get('PHG-CBS')._id, stopOrder: 2, distanceKm: 22, timeOffsetMinutes: 35 }
+        ]
+      },
+      {
+        routeName: 'Phagwara (Bus Stand) to Jalandhar (Central)',
+        routeCode: 'PHG-JAL-EXP',
+        totalDistance: 22,
+        estimatedDuration: '0h 35m',
+        stops: [
+          { stopId: stopMap.get('PHG-CBS')._id, stopOrder: 1, distanceKm: 0, timeOffsetMinutes: 0 },
+          { stopId: stopMap.get('JAL-CBS')._id, stopOrder: 2, distanceKm: 22, timeOffsetMinutes: 35 }
         ]
       }
     ];
@@ -508,6 +544,98 @@ export const runSeed = async (mongoUri = process.env.MONGODB_URI) => {
         departureMin: 30,
         durationMinutes: 210,
         baseFare: 480
+      },
+      // Dedicated Jalandhar -> Phagwara daily year-round shuttle services
+      {
+        routeCode: 'JAL-PHG-EXP',
+        busIndex: 6,
+        operatorIndex: 2,
+        departureHour: 6,
+        departureMin: 0,
+        durationMinutes: 35,
+        baseFare: 50
+      },
+      {
+        routeCode: 'JAL-PHG-EXP',
+        busIndex: 7,
+        operatorIndex: 2,
+        departureHour: 9,
+        departureMin: 15,
+        durationMinutes: 35,
+        baseFare: 75
+      },
+      {
+        routeCode: 'JAL-PHG-EXP',
+        busIndex: 5,
+        operatorIndex: 2,
+        departureHour: 13,
+        departureMin: 0,
+        durationMinutes: 35,
+        baseFare: 95
+      },
+      {
+        routeCode: 'JAL-PHG-EXP',
+        busIndex: 6,
+        operatorIndex: 2,
+        departureHour: 16,
+        departureMin: 30,
+        durationMinutes: 35,
+        baseFare: 50
+      },
+      {
+        routeCode: 'JAL-PHG-EXP',
+        busIndex: 7,
+        operatorIndex: 2,
+        departureHour: 20,
+        departureMin: 30,
+        durationMinutes: 35,
+        baseFare: 75
+      },
+      // Dedicated Phagwara -> Jalandhar daily year-round shuttle services
+      {
+        routeCode: 'PHG-JAL-EXP',
+        busIndex: 6,
+        operatorIndex: 2,
+        departureHour: 6,
+        departureMin: 45,
+        durationMinutes: 35,
+        baseFare: 50
+      },
+      {
+        routeCode: 'PHG-JAL-EXP',
+        busIndex: 7,
+        operatorIndex: 2,
+        departureHour: 10,
+        departureMin: 0,
+        durationMinutes: 35,
+        baseFare: 75
+      },
+      {
+        routeCode: 'PHG-JAL-EXP',
+        busIndex: 5,
+        operatorIndex: 2,
+        departureHour: 14,
+        departureMin: 30,
+        durationMinutes: 35,
+        baseFare: 95
+      },
+      {
+        routeCode: 'PHG-JAL-EXP',
+        busIndex: 6,
+        operatorIndex: 2,
+        departureHour: 17,
+        departureMin: 15,
+        durationMinutes: 35,
+        baseFare: 50
+      },
+      {
+        routeCode: 'PHG-JAL-EXP',
+        busIndex: 7,
+        operatorIndex: 2,
+        departureHour: 21,
+        departureMin: 15,
+        durationMinutes: 35,
+        baseFare: 75
       }
     ];
 
@@ -525,7 +653,12 @@ export const runSeed = async (mongoUri = process.env.MONGODB_URI) => {
       const serviceCode = `${s.routeCode}-${hh}${mm}`;
 
       let tripState = 'Interstate';
-      if (s.routeCode.includes('ASR') || s.routeCode.includes('LDH')) tripState = 'Punjab';
+      if (
+        s.routeCode.includes('ASR') ||
+        s.routeCode.includes('LDH') ||
+        s.routeCode.includes('JAL') ||
+        s.routeCode.includes('PHG')
+      ) tripState = 'Punjab';
       else if (s.routeCode === 'DEL-JAI-EXP') tripState = 'Delhi';
       else if (s.routeCode === 'CHD-DEL-EXP') tripState = 'Punjab';
       else if (s.routeCode === 'DEL-AGR-EXP') tripState = 'Uttar Pradesh';
